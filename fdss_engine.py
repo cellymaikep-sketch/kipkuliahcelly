@@ -102,6 +102,7 @@ def evaluate(df, cfg=None):
 def saw(df):
     cfg = load_cfg(); d, _ = clean(df)
     d = d[pd.to_numeric(d.Desil, errors="coerce") < 5]
+    d = d.reindex(columns=list(dict.fromkeys([*d.columns, *cfg["kriteria"]])))
     total = sum(a["bobot"]*maks(a) for a in cfg["kriteria"].values())
     v = sum(a["bobot"]*maks(a)*d[k].map(lambda x: poin(x, a))/maks(a) for k, a in cfg["kriteria"].items())/total
     return pd.DataFrame({"No_Pendaftaran": d.No_Pendaftaran, "SAW": v, "Rank_SAW": v.rank(ascending=False, method="min")})
