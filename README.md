@@ -1,7 +1,3 @@
-# SPK FDSS KIP Kuliah - Universitas Lembah Dempo
+# SPK KIP Kuliah Universitas Lembah Dempo (Metode FDSS)
 
-Jalankan: `streamlit run app.py`
-
-Link Streamlit: (isi setelah deploy)
-
-Catatan: kriteria, poin, dan data masih contoh.
+Aplikasi Web Sistem Pendukung Keputusan KIP Kuliah berbasis Fuzzy Decision Support System dengan Database Relasional Real-Time dan 4 Portal Antarmuka Khusus.
