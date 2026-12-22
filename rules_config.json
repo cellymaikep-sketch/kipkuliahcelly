@@ -1,0 +1,16 @@
+{
+ "cutoff": {"layak": 65, "pertimbang": 45},
+ "kuota": 20,
+ "fuzzy": {"rendah": [0,0,0.25,0.5], "sedang": [0.25,0.5,0.75], "tinggi": [0.5,0.75,1,1]},
+ "kriteria": {
+  "Desil": {"dim":"C1","bobot":1,"map":{"1":100,"2":80,"3":60,"4":40}},
+  "Kartu": {"dim":"C1","bobot":1,"map":{"kip":100,"kks":80,"tidak ada":20}},
+  "Pekerjaan Ortu": {"dim":"C2","bobot":1,"map":{"tidak bekerja":60,"buruh":50,"petani":40,"wiraswasta":25,"pns":5}},
+  "Penghasilan Ortu": {"dim":"C2","bobot":1,"batas":[[750000,80],[1500000,60],[2500000,40],[4000000,20],[1000000000,5]]},
+  "Lantai": {"dim":"C3","bobot":1,"map":{"tanah":40,"semen":25,"keramik":10}},
+  "Sanitasi": {"dim":"C3","bobot":1,"map":{"tidak ada":40,"bersama":25,"sendiri":10}},
+  "Tanggungan": {"dim":"C4","bobot":1,"batas":[[1,10],[2,20],[4,30],[99,40]]},
+  "Prestasi": {"dim":"C4","bobot":1,"map":{"nasional":30,"provinsi":20,"kabupaten":15,"tidak ada":5}},
+  "Jarak Pusat Kota (KM)": {"dim":"C4","bobot":1,"batas":[[4.999,10],[10,15],[20,20],[30,25],[999,30]]}
+ }
+}
