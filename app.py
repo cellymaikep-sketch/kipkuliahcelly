@@ -1,144 +1,101 @@
-import io, json
-import pandas as pd, streamlit as st
-import fdss_engine as e
+import copy, json, os, shutil
+import pandas as pd
+import streamlit as st
+import fdss_engine as fe
 
-st.set_page_config("SPK KIP Kuliah Unived", "🎓", layout="wide")
-st.title("SPK KIP Kuliah — Universitas Lembah Dempo")
-if e.baca("hasil_evaluasi_fdss").empty: e.batch()
-portal = st.sidebar.radio("Portal", ["Publik", "Calon Pendaftar", "Operator", "Admin"])
-cfg = e.load_cfg()
-hasil = e.baca("hasil_evaluasi_fdss")
+st.set_page_config("SPK KIP Kuliah", layout="wide")
+cfg, con = fe.load_rules(), fe.koneksi()
+menu = st.sidebar.radio("Portal", ["Publik","Pendaftar","Operator","Admin"])
+if fe.muat(con).empty:
+    st.info("Database kosong. Unggah data awal di portal Admin.")
 
-def pendaftar():
-    return e.baca("pendaftar").drop(columns="Diperbarui", errors="ignore")
+def login(peran):
+    kunci = st.text_input(f"Kata sandi {peran}", type="password")
+    benar = st.secrets.get(f"{peran}_password")
+    if not benar or kunci != benar: st.stop()
 
-def masuk(peran):
-    sandi = st.secrets.get(peran, None)
-    if not sandi: st.error(f"Atur sandi '{peran}' di Settings → Secrets."); st.stop()
-    if st.sidebar.text_input("Kata sandi", type="password", key=peran) != sandi:
-        st.info("Masukkan kata sandi di sidebar."); st.stop()
+df = fe.evaluasi_ulang(con, cfg)
 
-def excel(df, nama):
-    b = io.BytesIO(); df.to_excel(b, index=False)
-    st.download_button(f"Unduh {nama}.xlsx", b.getvalue(), f"{nama}.xlsx")
+if menu == "Publik":
+    st.title("Transparansi Hasil Seleksi")
+    if not df.empty:
+        st.metric("Jumlah pendaftar", len(df))
+        st.bar_chart(df.Kategori_FDSS.value_counts())
+        no = st.text_input("Cari No. Pendaftaran").strip()
+        if no:
+            st.dataframe(df[df.No_Pendaftaran == no][["No_Pendaftaran","Kategori_FDSS"]])
 
-def simpan(data):
-    p = pendaftar()
-    p = p[~p.No_Pendaftaran.isin(data.No_Pendaftaran)]
-    e.tulis(pd.concat([p, data]), "pendaftar", f"simpan {len(data)} pendaftar")
-    e.batch()
-
-if portal == "Publik":
-    jml = hasil.Keputusan.value_counts()
-    for kol, (nama, n) in zip(st.columns(5), [("Pendaftar", len(hasil))] + [(k, int(jml.get(k, 0))) for k in ["LAYAK", "DIPERTIMBANGKAN", "TIDAK LAYAK", "GUGUR ADMINISTRATIF"]]):
-        kol.metric(nama, n)
-    st.subheader("Distribusi keputusan")
-    st.bar_chart(jml)
-    st.subheader("Cek status")
-    no = st.text_input("No_Pendaftaran (contoh: KIP0001)").strip().upper()
-    if no:
-        r = hasil[hasil.No_Pendaftaran == no]
-        if r.empty: st.warning("Tidak ditemukan")
-        else:
-            st.success(r.Keputusan.iloc[0])
-            akhir = r.get("NIK_akhir", pd.Series(dtype=str)).dropna()
-            if len(akhir) and str(akhir.iloc[0]).isdigit(): st.caption(f"NIK: ************{akhir.iloc[0]}")
-
-elif portal == "Calon Pendaftar":
-    st.caption("Isi nomor yang sama untuk memperbarui profil.")
-    with st.form("f"):
-        data = {"No_Pendaftaran": st.text_input("No_Pendaftaran").strip().upper()}
-        nik = st.text_input("NIK (hanya 4 digit terakhir yang disimpan)", max_chars=16)
-        for k, a in cfg["kriteria"].items():
-            data[k] = st.selectbox(k, list(a["map"])) if "map" in a else st.number_input(k, 0, step=1)
-        kirim = st.form_submit_button("Kirim")
+elif menu == "Pendaftar":
+    st.title("Pendaftaran / Pembaruan Profil")
+    no, nik = st.text_input("No. Pendaftaran"), st.text_input("NIK")
+    pilihan = {"Aktif DTSEN":["Aktif","Tidak Aktif"], "Desil DTSEN":[f"Desil {i}" for i in range(1,11)],
+     "Pekerjaan Ayah":["Belum / Tidak Bekerja","Buruh Harian Lepas","Sopir","Petani / Pekebun","Guru","Lainnya"],
+     "Pekerjaan Ibu":["Ibu Rumah Tangga","Buruh Tani","Penata Rias","Pedagang","Guru","Lainnya"],
+     "Penghasilan Ayah":["Tidak Berpenghasilan","< Rp 1.000.000","Rp 1.000.000 - Rp 2.500.000","Rp 2.500.001 - Rp 4.000.000","> Rp 4.000.000"],
+     "Kepemilikan Rumah":["Menumpang","Sewa","Milik Sendiri","Rumah Dinas"], "Sumber Listrik":["Tidak Ada","Menumpang","Genset","PLN"],
+     "Luas Tanah":["Tidak Memiliki","< 50 M2","50-100 M2","101-200 M2","> 200 M2"],
+     "Luas Bangunan":["< 21 M2","21-36 M2","37-60 M2","61-100 M2","> 100 M2"],
+     "Sumber Air":["Mata Air","Sumur Gali","Sumur Bor","PDAM"], "MCK":["Berbagi Pakai","Sendiri Diluar","Sendiri Didalam"],
+     "Prestasi Siswa":["Nasional","Provinsi","Kabupaten","Sekolah","Tidak Ada"], "Jumlah Tanggungan":["1","2","3","4","5","6"]}
+    pilihan["Penghasilan Ibu"] = pilihan["Penghasilan Ayah"]
+    with st.form("daftar"):
+        row = {"Nama Siswa": st.text_input("Nama"), "No. KIP": st.text_input("No. KIP","-"), "No. KKS": st.text_input("No. KKS","-")}
+        row.update({k: st.selectbox(k, v) for k, v in pilihan.items()})
+        row[fe.JARAK] = st.number_input(fe.JARAK, 1, 60, 5)
+        kirim = st.form_submit_button("Simpan")
     if kirim:
-        if not data["No_Pendaftaran"] or not (nik.isdigit() and len(nik) == 16):
-            st.error("Isi No_Pendaftaran dan NIK 16 digit.")
+        lama = df[df.No_Pendaftaran == no] if not df.empty else df
+        if not (no and nik and row["Nama Siswa"]): st.error("Nomor, NIK, dan nama wajib diisi.")
+        elif len(lama) and str(lama.iloc[0].get("NIK")) != nik: st.error("Data tidak cocok.")
         else:
-            data["NIK_akhir"] = nik[-4:]
-            simpan(pd.DataFrame([data]))
-            h = e.baca("hasil_evaluasi_fdss")
-            r = h[h.No_Pendaftaran == data["No_Pendaftaran"]].iloc[0]
-            st.success(f"{r.Keputusan} — indeks {r.Indeks_Fuzzy:.4f}")
+            row.update({"No_Pendaftaran":no, "NIK":nik}); fe.simpan(con, row)
+            h = fe.evaluasi_ulang(con, cfg).set_index("No_Pendaftaran").loc[no]
+            st.success(f"Tersimpan: {h.Kategori_FDSS} (indeks {h.Indeks_Fuzzy})")
 
-elif portal == "Operator":
-    masuk("operator")
-    t1, t2, t3, t4 = st.tabs(["What-If", "Verifikasi", "Sensitivitas", "FDSS vs SAW"])
-    with t1:
-        sim = e.load_cfg()
-        sim["cutoff"]["layak"] = st.slider("Ambang LAYAK", 0, 100, cfg["cutoff"]["layak"])
-        sim["cutoff"]["pertimbang"] = st.slider("Ambang DIPERTIMBANGKAN", 0, 100, cfg["cutoff"]["pertimbang"])
-        for nama, titik in cfg["fuzzy"].items():
-            geser = st.slider(f"Geser kurva '{nama}'", -0.2, 0.2, 0.0, 0.05)
-            sim["fuzzy"][nama] = [x if x in (0, 1) else min(1, max(0, x + geser)) for x in titik]
-        w = e.evaluate(pendaftar(), sim)
-        lama = int((hasil.Keputusan == "LAYAK").sum()); baru = int((w.Keputusan == "LAYAK").sum())
-        st.metric("Lolos ambang", baru, baru - lama)
-        st.caption(f"Kuota {cfg['kuota']}. Simulasi ini tidak mengubah data tersimpan.")
-        st.dataframe(w, hide_index=True)
-    with t2:
-        valid = hasil[hasil.Peringkat.notna()].sort_values("Peringkat")
-        cek = st.data_editor(valid[["No_Pendaftaran", "Peringkat", "Indeks_Fuzzy", "Keputusan"]].assign(Terverifikasi=False),
-            disabled=["No_Pendaftaran", "Peringkat", "Indeks_Fuzzy", "Keputusan"], hide_index=True)
-        if st.button("Ekspor ke calon_penerima"):
-            h = valid[valid.No_Pendaftaran.isin(cek[cek.Terverifikasi].No_Pendaftaran)].head(cfg["kuota"])
-            if h.empty: st.warning("Centang minimal satu berkas.")
-            else: e.tulis(h, "calon_penerima", "ekspor nominasi"); st.success(f"{len(h)} nominasi disimpan")
-        excel(hasil, "hasil_evaluasi")
-    with t3:
-        rank, rho = e.skenario(pendaftar())
-        st.write("Top-10 (peringkat di tiap skenario)"); st.dataframe(rank.head(10))
-        st.write("Korelasi Spearman (ρ)"); st.dataframe(rho.round(4))
-        st.line_chart(rank.head(10))
-    with t4:
-        b = hasil[hasil.Peringkat.notna()].merge(e.saw(pendaftar()), on="No_Pendaftaran")
-        b["Geser"] = (b.Rank_SAW - b.Peringkat).abs()
-        kol = ["No_Pendaftaran", "Peringkat", "Rank_SAW", "Geser"]
-        st.write("Top-10 FDSS"); st.dataframe(b.nsmallest(10, "Peringkat")[kol], hide_index=True)
-        st.write("Pergeseran terbesar"); st.dataframe(b.nlargest(10, "Geser")[kol + ["C1", "C2", "C3", "C4"]], hide_index=True)
+elif menu == "Operator":
+    st.title("Operator Kemahasiswaan"); login("operator")
+    if df.empty: st.stop()
+    st.dataframe(df.drop(columns="NIK", errors="ignore"))
+    no = st.selectbox("Verifikasi berkas", df.No_Pendaftaran)
+    status = st.selectbox("Status", ["Terverifikasi","Perlu Visitasi","Ditolak"])
+    if st.button("Simpan status"):
+        with con: con.execute("UPDATE calon_pendaftar SET status_verifikasi=?, updated_at=? WHERE no_pendaftaran=?", (status, fe.sekarang(), no))
+    st.subheader("What-If Analysis")
+    c = copy.deepcopy(cfg); fm = c["fuzzy_membership"]
+    for k in fm: fm[k] = st.slider(k, 0.0, 1.0, float(fm[k]), 0.01)
+    lolos = fe.evaluasi(df[[x for x in df.columns if x not in ["Skor_Pakar","Indeks_Fuzzy","Kategori_FDSS","Flag_Gugur","Peringkat"]]], c)
+    st.bar_chart(lolos.Kategori_FDSS.value_counts())
+    kuota = st.number_input("Kuota", 1, len(df), min(20, len(df)))
+    nominasi = lolos[lolos.Kategori_FDSS.isin(["SANGAT LAYAK","LAYAK"])].head(int(kuota))
+    st.write(f"Masuk nominasi: {len(nominasi)}")
+    if st.button("Ekspor ke calon_penerima"):
+        with con:
+            con.execute("DELETE FROM calon_penerima")
+            con.executemany("INSERT INTO calon_penerima VALUES(?,?)", [(n, fe.sekarang()) for n in nominasi.No_Pendaftaran])
+        st.success("Tersimpan")
 
 else:
-    masuk("admin")
-    t1, t2, t3, t4 = st.tabs(["Bobot & kuota", "Aturan", "Data", "SK & Audit"])
-    with t1:
-        tabel = pd.DataFrame([{"kriteria": k, "bobot": float(a["bobot"])} for k, a in cfg["kriteria"].items()])
-        baru = st.data_editor(tabel, disabled=["kriteria"], hide_index=True)
-        kuota = st.number_input("Kuota", 1, 10000, cfg["kuota"])
-        if st.button("Simpan (auto-backup)"):
-            if (baru.bobot > 0).all():
-                for r in baru.itertuples(): cfg["kriteria"][r.kriteria]["bobot"] = r.bobot
-                cfg["kuota"] = int(kuota); e.save_cfg(cfg); e.batch(); st.success("Disimpan dan dievaluasi ulang")
-            else: st.error("Bobot harus lebih dari 0")
-        if st.button("Batch Re-Evaluation"): e.batch(); st.success("Selesai")
-    with t2:
-        st.caption("Ubah poin atau tambah kriteria. Setiap kriteria perlu dim (C1–C4), bobot, dan map atau batas.")
-        teks = st.text_area("rules_config.json", json.dumps(cfg, indent=1), height=400)
-        if st.button("Validasi dan simpan aturan"):
-            try:
-                c = json.loads(teks); e.evaluate(pendaftar(), c)
-                assert c["kuota"] > 0 and all(a["dim"] in ("C1", "C2", "C3", "C4") and a["bobot"] > 0 and e.maks(a) > 0 for a in c["kriteria"].values())
-            except Exception as x: st.error(f"Aturan tidak valid: {x!r}")
-            else: e.save_cfg(c); e.batch(); st.success("Aturan tersimpan")
-        st.write("SKOR_MIN, SKOR_MAX:", e.rentang(cfg))
-    with t3:
-        st.caption("Kolom harus sama dengan template. Nomor yang sama akan diperbarui.")
-        excel(pendaftar(), "data_pendaftar")
-        f = st.file_uploader("Unggah data (.xlsx / .csv)", ["xlsx", "csv"])
-        if f and st.button("Impor"):
-            d = pd.read_csv(f, dtype=str) if f.name.endswith("csv") else pd.read_excel(f, dtype=str)
-            kurang = {"No_Pendaftaran", *cfg["kriteria"]} - set(d.columns)
-            if kurang: st.error(f"Kolom kurang: {sorted(kurang)}")
-            else:
-                for k, a in cfg["kriteria"].items():
-                    if "batas" in a: d[k] = pd.to_numeric(d[k], errors="coerce")
-                st.write("Sel kosong:", d.isna().sum()); simpan(d.drop_duplicates("No_Pendaftaran", keep="last")); st.success(f"{len(d)} baris diproses")
-    with t4:
-        cp = e.baca("calon_penerima")
-        st.dataframe(cp, hide_index=True)
-        if st.button("Terbitkan SK"):
-            if cp.empty: st.warning("Belum ada calon penerima")
-            else: e.tulis(cp, "penetapan_final", "terbit SK"); st.success("Masuk penetapan_final")
-        sk = e.baca("penetapan_final")
-        if not sk.empty: excel(sk, "penetapan_final")
-        st.dataframe(e.baca("log_audit").tail(20))
+    st.title("Administrator"); login("admin")
+    f = st.file_uploader("Data awal (Excel)", type="xlsx")
+    if f and st.button("Impor"):
+        data, kosong = fe.bersihkan(pd.read_excel(f))
+        for r in data.to_dict("records"): fe.simpan(con, r)
+        st.write("Sel kosong:", kosong); st.success(f"{len(data)} data diimpor")
+    st.subheader("Editor bobot")
+    edit = st.data_editor(pd.Series(cfg["bobot_prioritas_umum"], name="poin"))
+    khusus = {k: st.number_input(k, 1, 500, int(cfg["bobot_khusus"][k])) for k in ["aktif_dtsen","no_kip","no_kks"]}
+    if st.button("Simpan + backup + evaluasi ulang"):
+        os.makedirs("05_SISTEM_UPDATE_AMAN", exist_ok=True)
+        shutil.copy("rules_config.json", f"05_SISTEM_UPDATE_AMAN/rules_{fe.sekarang().replace(':','')}.json")
+        cfg["bobot_prioritas_umum"] = {k:int(v) for k, v in edit.items()}
+        cfg["bobot_khusus"].update(khusus)
+        with open("rules_config.json","w") as out: json.dump(cfg, out, indent=2)
+        with con: con.execute("INSERT INTO log_aturan VALUES(?,?)", (fe.sekarang(), json.dumps(cfg)))
+        fe.evaluasi_ulang(con, cfg); st.success("Selesai")
+    if st.button("Batch Re-Evaluation"):
+        fe.evaluasi_ulang(con, cfg); st.success("Selesai")
+    nomor = st.text_input("Nomor SK")
+    if st.button("Terbitkan SK") and nomor:
+        with con:
+            con.execute("INSERT OR REPLACE INTO penetapan_final SELECT no_pendaftaran, ?, ? FROM calon_penerima", (nomor, fe.sekarang()))
+        st.success("SK tersimpan")
